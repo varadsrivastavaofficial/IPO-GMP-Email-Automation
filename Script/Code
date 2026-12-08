@@ -1,0 +1,86 @@
+function sendIpoGmpEmail() {
+  var url = "https://webnodejs.investorgain.com/cloud/v2/report/data-read/331/1/7/2026/2026-27/0/all?search=&v=13-49";
+  var recipient = "varadsrivastava7@gmail.com";
+  var response, json;
+
+  for (var attempt = 1; attempt <= 2; attempt++) {
+    try {
+      response = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+      if (response.getResponseCode() !== 200) {
+        if (attempt === 2) {
+          MailApp.sendEmail({
+            to: recipient,
+            subject: "IPO GMP Report, server error",
+            body: "InvestorGain server returned code " + response.getResponseCode() + " after 2 attempts."
+          });
+          return;
+        }
+        Utilities.sleep(3000);
+        continue;
+      }
+      json = JSON.parse(response.getContentText());
+      break;
+    } catch (e) {
+      if (attempt === 2) {
+        var raw = response ? response.getContentText() : "";
+        MailApp.sendEmail({
+          to: recipient,
+          subject: "IPO GMP Report, parsing failed after 2 attempts",
+          body: "Error: " + e.message + "\n\nResponse length: " + raw.length +
+                "\n\nLast 300 characters received:\n" + raw.slice(-300)
+        });
+        return;
+      }
+      Utilities.sleep(3000);
+    }
+  }
+
+  var rows = json.reportTableData || [];
+  var today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  var body = "Daily IPO GMP & Rating Report, " + new Date().toDateString() + "\n\n";
+  var found = false;
+
+  rows.forEach(function(row) {
+    try {
+      // Only Mainboard IPOs, exclude SME
+      if (row["~IPO_Category"] !== "IPO") return;
+
+      var closeDateStr = row["~Srt_Close"];
+      var include = false;
+      if (!closeDateStr) {
+        include = true; // No closing date yet, include as requested
+      } else if (new Date(closeDateStr) >= today) {
+        include = true;
+      }
+      if (!include) return;
+
+      found = true;
+      var name = row["~ipo_name"] || "Unknown IPO";
+      var gmpPercent = (row["~gmp_percent_calc"] !== undefined && row["~gmp_percent_calc"] !== null)
+        ? row["~gmp_percent_calc"] + "%" : "N/A";
+      var ratingKey = Object.keys(row).filter(function(k) { return k.indexOf("Rating") !== -1; })[0];
+      var ratingRaw = ratingKey ? row[ratingKey] : null;
+      var rating = ratingRaw ? (String(ratingRaw).match(/&#128293;/g) || []).length + "/5⭐" : "N/A ⭐";
+      var open = row["Open"] ? String(row["Open"]).split("<br")[0].trim() : "TBA";
+      var close = closeDateStr ? closeDateStr : "TBA";
+
+      body += name + "\n";
+      body += "  GMP: " + gmpPercent + "  |  Rating: " + rating + "\n";
+      body += "  Open: " + open + "  |  Close: " + close + "\n\n";
+    } catch (rowError) {
+      body += "(One entry could not be read: " + rowError.message + ")\n\n";
+    }
+  });
+
+  if (!found) {
+    body += "No open or upcoming mainboard IPOs found today.\n";
+  }
+
+  MailApp.sendEmail({
+    to: recipient,
+    subject: "Daily IPO GMP & Rating Report",
+    body: body
+  });
+}
